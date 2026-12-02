@@ -66,7 +66,7 @@ public class TokenRefreshTask(BangumiApi api, OAuthStore store, Logger<TokenRefr
 
             try
             {
-                await user.Refresh(httpClient, cancellationToken);
+                await user.Refresh(httpClient, store.Applications, cancellationToken);
                 await user.GetProfile(api, cancellationToken);
                 logger.Info($"用户 #{user.UserId} 授权刷新成功");
             }

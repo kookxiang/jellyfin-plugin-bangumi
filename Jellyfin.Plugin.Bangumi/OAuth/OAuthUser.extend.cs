@@ -1,15 +1,10 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Net.Http;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 #if EMBY
-using System.IO;
-using System.Net;
 using MediaBrowser.Common.Net;
-using HttpRequestOptions = MediaBrowser.Common.Net.HttpRequestOptions;
 #endif
 
 namespace Jellyfin.Plugin.Bangumi.OAuth;
@@ -35,51 +30,29 @@ public partial class OAuthUser
         ProfileUrl = user.URL;
     }
 
-    public async Task Refresh(
+    [JsonPropertyName("oauth_client_id")]
+    public string? OAuthClientId { get; set; }
+
+    [JsonPropertyName("oauth_redirect_uri")]
+    public string? OAuthRedirectUri { get; set; }
+
+    internal async Task Refresh(
 #if EMBY
         IHttpClient httpClient,
 #else
         HttpClient httpClient,
 #endif
+        OAuthApplicationStore applications,
         CancellationToken cancellationToken = default)
     {
-        using var formData = new FormUrlEncodedContent([
-            new KeyValuePair<string, string>("grant_type", "refresh_token"),
-            new KeyValuePair<string, string>("client_id", OAuthController.ApplicationId),
-            new KeyValuePair<string, string>("client_secret", OAuthController.ApplicationSecret),
-            new KeyValuePair<string, string>("refresh_token", RefreshToken)
-        ]!);
-
-#if EMBY
-        var options = new HttpRequestOptions
-        {
-            Url = $"{BangumiApi.BaseWebsiteUrl}/oauth/access_token",
-            RequestHttpContent = formData,
-            ThrowOnErrorResponse = false
-        };
-        var response = await httpClient.SendAsync(options, "POST");
-        var isFailed = response.StatusCode >= HttpStatusCode.MovedPermanently;
-        var stream = new StreamReader(response.Content);
-        var responseBody = await stream.ReadToEndAsync();
-#else
-        var response = await httpClient.PostAsync($"{BangumiApi.BaseWebsiteUrl}/oauth/access_token", formData, cancellationToken);
-        var isFailed = !response.IsSuccessStatusCode;
-        var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-#endif
-        if (isFailed)
-        {
-            var error = JsonSerializer.Deserialize<OAuthError>(responseBody, Constants.JsonSerializerOptions)!;
-#if EMBY
-            throw new HttpRequestException(error.ErrorDescription);
-#else
-            throw new HttpIOException(HttpRequestError.InvalidResponse, error.ErrorDescription);
-#endif
-        }
-
-        var newUser = JsonSerializer.Deserialize<OAuthUser>(responseBody, Constants.JsonSerializerOptions)!;
+        if (string.IsNullOrEmpty(RefreshToken))
+            throw new InvalidOperationException("此绑定没有续期令牌。");
+        var application = applications.Resolve(OAuthClientId, OAuthRedirectUri)
+            ?? throw new InvalidOperationException("原授权应用已更改，请重新授权。");
+        var newUser = await application.RequestToken(httpClient, "refresh_token", RefreshToken, OAuthRedirectUri, cancellationToken);
         AccessToken = newUser.AccessToken;
         RefreshToken = newUser.RefreshToken;
         ExpireTime = newUser.ExpireTime;
-        EffectiveTime = DateTime.Now;
+        EffectiveTime = newUser.EffectiveTime;
     }
 }

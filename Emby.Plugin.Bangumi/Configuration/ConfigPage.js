@@ -7,8 +7,70 @@ define(['baseView', 'emby-scroller', 'emby-select', 'emby-input', 'emby-checkbox
         var container = document.querySelector('#bangumiConfigurationPage:not(.hide)');
         var configuration = {};
 
+        function serverPrefix() {
+            var url = new URL(ApiClient.getUrl('/Bangumi/OAuth'));
+            return url.origin + url.pathname.slice(0, -'/Bangumi/OAuth'.length);
+        }
+
+        const applicationUrl = ApiClient.getUrl('/Bangumi/OAuth/Application');
+        const appId = container.querySelector('#oauth-app-id');
+        const secret = container.querySelector('#oauth-app-secret');
+        const callback = container.querySelector('#oauth-callback');
+        const replace = container.querySelector('#oauth-app-replace');
+        const clear = container.querySelector('#oauth-app-clear');
+        const applicationStatus = container.querySelector('#oauth-app-status');
+
+        container.querySelector('#oauth-copy').addEventListener('click', async () => {
+            if (!callback.value) return;
+            try {
+                await navigator.clipboard.writeText(callback.value);
+                Dashboard.alert('已复制回调地址');
+            } catch {
+                callback.focus();
+                callback.select();
+                if (document.execCommand('copy')) Dashboard.alert('已复制回调地址');
+            }
+        });
+
+        async function loadApplication() {
+            replace.disabled = clear.disabled = true;
+            const data = await ApiClient.getJSON(ApiClient.getUrl('/Bangumi/OAuth/Application', { prefix: serverPrefix() }));
+            callback.value = data.callbackUrl;
+            applicationStatus.textContent = data.clientId
+                ? '当前 App ID：' + data.clientId + '。保存其他设置会保留此应用。'
+                : '当前使用默认应用。若 Bangumi 拒绝默认回调，请登记下方地址并填写自己的应用凭据。';
+            replace.disabled = false;
+            clear.disabled = !data.clientId;
+        }
+
+        async function updateApplication(action) {
+            const data = { action, prefix: serverPrefix() };
+            if (action === 'replace') {
+                Object.assign(data, { clientId: appId.value.trim(), clientSecret: secret.value.trim() });
+            }
+            replace.disabled = clear.disabled = true;
+            try {
+                const response = await ApiClient.fetch({ url: applicationUrl, type: 'POST', contentType: 'application/json', data: JSON.stringify(data) });
+                if (response?.ok === false) throw new Error();
+                appId.value = secret.value = '';
+            } catch {
+                Dashboard.alert('应用设置保存失败，请检查管理员权限和服务器连接。');
+            }
+            await loadApplication();
+        }
+
+        container.querySelector('#oauth-app-form').addEventListener('submit', (event) => {
+            event.preventDefault();
+            if (!replace.disabled) wrapLoading(updateApplication('replace'));
+        });
+        clear.addEventListener('click', () => {
+            Dashboard.confirm('恢复使用默认应用？原自定义应用的绑定将暂停续期。', '清除自定义应用', (confirmed) => {
+                if (confirmed) wrapLoading(updateApplication('clear'));
+            });
+        });
+
         function windowMessageHandler(e) {
-            if (e.data === 'BANGUMI-OAUTH-COMPLETE') {
+            if (e.origin === new URL(callback.value || serverPrefix()).origin && e.data === 'BANGUMI-OAUTH-COMPLETE') {
                 wrapLoading(loadOAuthState());
             }
         }
@@ -26,8 +88,8 @@ define(['baseView', 'emby-scroller', 'emby-select', 'emby-input', 'emby-checkbox
                     return;
                 }
                 container.querySelector('#bangumi-oauth-btn').textContent = '重新授权';
-                container.querySelector('#bangumi-oauth-btn').style.display = 'none';
-                container.querySelector('#bangumi-oauth-refresh').style.display = '';
+                container.querySelector('#bangumi-oauth-btn').style.display = data.applicationChanged ? '' : 'none';
+                container.querySelector('#bangumi-oauth-refresh').style.display = data.applicationChanged ? 'none' : '';
                 container.querySelector('#bangumi-oauth-delete').style.display = '';
                 container.querySelector('.bangumi-user-info .user-avatar').innerHTML = '<img src="' + data.avatar + '" />';
                 container.querySelector('.bangumi-user-info .user-name').textContent = data.nickname;
@@ -53,7 +115,7 @@ define(['baseView', 'emby-scroller', 'emby-select', 'emby-input', 'emby-checkbox
 
         function saveConfiguration() {
             var config = Object.assign({}, configuration);
-            var elements = container.querySelectorAll('input,select');
+            var elements = container.querySelector('#bangumiConfigurationForm').querySelectorAll('input,select');
             for (var i = 0; i < elements.length; i++) {
                 var element = elements[i];
                 if (element.type === 'checkbox') {
@@ -68,10 +130,11 @@ define(['baseView', 'emby-scroller', 'emby-select', 'emby-input', 'emby-checkbox
 
         function onLoad() {
             window.addEventListener("message", windowMessageHandler);
-            wrapLoading(Promise.all([loadConfiguration(), loadOAuthState(),]));
+            wrapLoading(Promise.all([loadConfiguration(), loadApplication(), loadOAuthState(),]));
         }
 
         function onUnload() {
+            secret.value = appId.value = '';
             window.removeEventListener("message", windowMessageHandler);
         }
 
@@ -87,7 +150,20 @@ define(['baseView', 'emby-scroller', 'emby-select', 'emby-input', 'emby-checkbox
 
         container.querySelector('#bangumi-oauth-btn').addEventListener('click', function (e) {
             e.preventDefault();
-            window.open(ApiClient.getUrl('/Bangumi/Redirect?prefix=' + encodeURIComponent(ApiClient.serverAddress()) + '&user=' + ApiClient.getCurrentUserId()));
+            var popup = window.open('', '_blank');
+            if (!popup) return Dashboard.alert('浏览器阻止了授权窗口');
+            wrapLoading(ApiClient.fetch({
+                url: ApiClient.getUrl('/Bangumi/OAuth/Authorization'),
+                type: 'POST',
+                data: { prefix: serverPrefix() }
+            }).then(async function (response) {
+                var result = typeof response.json === 'function' ? await response.json() : response;
+                if (!result.url) throw new Error();
+                popup.location.href = result.url;
+            }).catch(function () {
+                popup.close();
+                Dashboard.alert('无法创建授权会话，请重新打开设置。');
+            }));
         });
 
         container.querySelector('#bangumi-oauth-delete').addEventListener('click', function (e) {

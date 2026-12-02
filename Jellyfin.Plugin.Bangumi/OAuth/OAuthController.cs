@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Net;
 using Microsoft.AspNetCore.Authorization;
@@ -25,6 +26,30 @@ public class OAuthController(
     protected internal const string ApplicationId = "bgm16185f43c213d11c9";
     protected internal const string ApplicationSecret = "1b28040afd28882aecf23dcdd86be9f7";
 
+    [HttpGet("OAuth/Application")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public ActionResult Application([FromQuery] string prefix)
+    {
+        var app = store.Applications.Read();
+        try
+        {
+            return Ok(new { clientId = app?.ClientId, callbackUrl = app?.CallbackUrl ?? OAuthApplication.CallbackFor(prefix) });
+        }
+        catch (ArgumentException) { return BadRequest(); }
+    }
+
+    [HttpPost("OAuth/Application")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public ActionResult UpdateApplication([FromBody] OAuthApplicationUpdate request)
+    {
+        try
+        {
+            store.Applications.Update(request.Action, request.ClientId, request.ClientSecret, request.Prefix);
+            return NoContent();
+        }
+        catch (ArgumentException e) { return BadRequest(e.Message); }
+    }
+
     [HttpGet("OAuthState")]
     [Authorize]
     public async Task<Dictionary<string, object?>?> OAuthState([FromQuery] string? userId = null)
@@ -43,6 +68,7 @@ public class OAuthController(
             store.Save();
         }
 
+        var applicationChanged = store.Applications.Resolve(info.OAuthClientId, info.OAuthRedirectUri) == null;
         return new Dictionary<string, object?>
         {
             ["id"] = info.UserId,
@@ -51,7 +77,8 @@ public class OAuthController(
             ["avatar"] = info.Avatar,
             ["nickname"] = string.IsNullOrWhiteSpace(info.NickName) ? info.UserName : info.NickName,
             ["url"] = info.ProfileUrl,
-            ["autoRefresh"] = !string.IsNullOrEmpty(info.RefreshToken),
+            ["applicationChanged"] = applicationChanged,
+            ["autoRefresh"] = !applicationChanged && !string.IsNullOrEmpty(info.RefreshToken),
             ["expired"] = info.Expired
         };
     }
@@ -68,7 +95,7 @@ public class OAuthController(
         if (info == null)
             return BadRequest();
         using var httpClient = api.GetHttpClient();
-        await info.Refresh(httpClient);
+        await info.Refresh(httpClient, store.Applications);
         await info.GetProfile(api);
         store.Save();
         return Accepted();
@@ -94,18 +121,13 @@ public class OAuthController(
         [FromQuery] string? userId = null)
     {
         var targetUserId = await GetTargetUserId(userId);
-        if (!TryNormalizeServerUrl(urlPrefix, out var normalizedPrefix)
-            || targetUserId == null)
-            return BadRequest();
-
-        var callbackUrl = GetOAuthCallbackUrl(normalizedPrefix);
-        var authorization = authorizationStore.Create(targetUserId.Value, callbackUrl, normalizedPrefix);
-        var redirectUri = Uri.EscapeDataString(callbackUrl);
-        var state = Uri.EscapeDataString(authorization.State);
-        return new Dictionary<string, string>
+        if (targetUserId == null) return BadRequest();
+        try
         {
-            ["url"] = $"{BangumiApi.BaseWebsiteUrl}/oauth/authorize?client_id={ApplicationId}&redirect_uri={redirectUri}&response_type=code&state={state}"
-        };
+            var app = store.Applications.Read() ?? OAuthApplication.BuiltIn;
+            return new Dictionary<string, string> { ["url"] = app.Authorize(authorizationStore, targetUserId.Value, urlPrefix) };
+        }
+        catch (ArgumentException) { return BadRequest(); }
     }
 
     [HttpGet("OAuth")]
@@ -119,19 +141,12 @@ public class OAuthController(
         if (authorization == null || userManager.GetUserById(authorization.UserId) == null)
             return BadRequest();
 
-        using var formData = new FormUrlEncodedContent([
-            new KeyValuePair<string, string>("grant_type", "authorization_code"),
-            new KeyValuePair<string, string>("client_id", ApplicationId),
-            new KeyValuePair<string, string>("client_secret", ApplicationSecret),
-            new KeyValuePair<string, string>("code", code),
-            new KeyValuePair<string, string>("redirect_uri", authorization.CallbackUrl)
-        ]);
+        var app = store.Applications.Resolve(authorization.ClientId, authorization.CallbackUrl);
+        if (app == null) return BadRequest("授权应用已更改，请重新授权。");
         using var httpClient = api.GetHttpClient();
-        var response = await httpClient.PostAsync($"{BangumiApi.BaseWebsiteUrl}/oauth/access_token", formData);
-        var responseBody = await response.Content.ReadAsStringAsync();
-        if (!response.IsSuccessStatusCode) return JsonSerializer.Deserialize<OAuthError>(responseBody, Constants.JsonSerializerOptions);
-        var result = JsonSerializer.Deserialize<OAuthUser>(responseBody, Constants.JsonSerializerOptions)!;
-        result.EffectiveTime = DateTime.Now;
+        OAuthUser result;
+        try { result = await app.ExchangeCode(httpClient, authorization, code); }
+        catch (HttpRequestException) { return BadRequest("Bangumi 拒绝了授权码请求。"); }
         await result.GetProfile(api);
         store.Load();
         store.Set(authorization.UserId, result);
@@ -200,20 +215,12 @@ public class OAuthController(
             permission.Kind == PermissionKind.IsAdministrator && permission.Value);
         return isAdministrator ? targetUserId : null;
     }
+}
 
-    private static bool TryNormalizeServerUrl(string? url, out string normalizedUrl)
-    {
-        normalizedUrl = "";
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return false;
-
-        normalizedUrl = url!.TrimEnd('/');
-        return true;
-    }
-
-    private static string GetOAuthCallbackUrl(string urlPrefix)
-    {
-        return $"{urlPrefix}/Plugins/Bangumi/OAuth";
-    }
+public sealed class OAuthApplicationUpdate
+{
+    public string? Action { get; set; }
+    public string? ClientId { get; set; }
+    public string? ClientSecret { get; set; }
+    public string? Prefix { get; set; }
 }
