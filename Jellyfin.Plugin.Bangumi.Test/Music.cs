@@ -45,7 +45,7 @@ public class Music
 
         Assert.IsNotNull(result.Item, "album metadata should not be null");
         Assert.IsFalse(string.IsNullOrEmpty(result.Item.Name));
-        Assert.IsTrue(result.Item.AlbumArtists.Any(), "should contain artists");
+        Assert.IsTrue(result.Item.AlbumArtists.Count > 0, "should contain artists");
     }
 
     [TestMethod]
