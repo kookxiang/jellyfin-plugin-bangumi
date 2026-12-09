@@ -96,8 +96,11 @@ public class EpisodeProvider(BangumiApi api, Logger<EpisodeProvider> log, ILibra
         if (episode.AirDate.Length == 4)
             result.Item.ProductionYear = int.Parse(episode.AirDate);
 
-        result.Item.Name = episode.Name;
-        result.Item.OriginalTitle = episode.OriginalName;
+        // Leave missing titles for the next Jellyfin metadata provider to fill.
+        var name = episode.Name;
+        var originalTitle = episode.OriginalName;
+        result.Item.Name = string.IsNullOrWhiteSpace(name) ? null : name;
+        result.Item.OriginalTitle = string.IsNullOrWhiteSpace(originalTitle) ? null : originalTitle;
         result.Item.IndexNumber = LocalConfigurationHelper.GetDisplayEpisodeIndex(episode.Order, localConfiguration, info.Path);
         result.Item.Overview = string.IsNullOrEmpty(episode.Description) ? null : episode.Description;
 
@@ -106,18 +109,12 @@ public class EpisodeProvider(BangumiApi api, Logger<EpisodeProvider> log, ILibra
         if (seasonId != Guid.Empty) result.Item.SeasonId = seasonId;
 
         if (result.Item.ParentIndexNumber > 0)
-        {
-            FillFallbackTitle(result.Item);
             return result;
-        }
 
         // use title and overview from special episode subject if episode data is empty
         var series = await api.GetSubject(episode.ParentId, cancellationToken);
         if (series == null)
-        {
-            FillFallbackTitle(result.Item);
             return result;
-        }
 
         if (string.IsNullOrEmpty(result.Item.Name) || string.IsNullOrEmpty(result.Item.OriginalTitle) || string.IsNullOrEmpty(result.Item.Overview))
         {
@@ -133,8 +130,6 @@ public class EpisodeProvider(BangumiApi api, Logger<EpisodeProvider> log, ILibra
             }
         }
 
-        FillFallbackTitle(result.Item);
-
         var airSeasonNumber = parent is Season ? parent.IndexNumber : 1;
         if (!string.IsNullOrEmpty(episode.AirDate) && string.Compare(episode.AirDate, series.AirDate, StringComparison.Ordinal) < 0)
             result.Item.AirsBeforeSeasonNumber = airSeasonNumber;
@@ -145,14 +140,6 @@ public class EpisodeProvider(BangumiApi api, Logger<EpisodeProvider> log, ILibra
             result.Item.AirsBeforeEpisodeNumber = (int)Math.Ceiling(episode.Order);
 
         return result;
-
-        void FillFallbackTitle(Episode item)
-        {
-            if (string.IsNullOrEmpty(item.Name))
-                item.Name = Path.GetFileNameWithoutExtension(info.Path);
-            if (string.IsNullOrEmpty(item.OriginalTitle))
-                item.OriginalTitle = Path.GetFileNameWithoutExtension(info.Path);
-        }
     }
 
     private async Task<(int seasonNumber, Guid seasonId)> ResolveSeasonNumberAsync(

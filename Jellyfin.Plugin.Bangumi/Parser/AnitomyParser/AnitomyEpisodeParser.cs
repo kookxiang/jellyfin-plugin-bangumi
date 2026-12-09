@@ -53,16 +53,18 @@ public class AnitomyEpisodeParser : IEpisodeParser
             // 处理 episode 元数据
             if (episode != null)
             {
-                // 处理标题
-                // 对于无标题的剧集，手动添加标题，而不是使用 Jellyfin 生成的标题
-                if (string.IsNullOrEmpty(episode.ChineseNameRaw) && string.IsNullOrEmpty(episode.OriginalNameRaw))
-                {
-                    episode.ChineseNameRaw = TitleOfSpecialEpisode(anitomyEpisodeType);
-                    episode.OriginalNameRaw = Path.GetFileNameWithoutExtension(_context.Info.Path);
-                }
                 if (double.TryParse(_anitomy.ExtractAnimeSeason(), out var sn))
                 {
                     episode.SeasonNumber ??= sn;
+                }
+
+                // 正片缺少标题时，留给 Jellyfin 后续的元数据来源补全。
+                var isSpecial = (bangumiEpisodeType ?? episode.Type) != EpisodeType.Normal
+                    || (bangumiEpisodeType is null && episode.SeasonNumber == 0);
+                if (isSpecial && string.IsNullOrEmpty(episode.ChineseNameRaw) && string.IsNullOrEmpty(episode.OriginalNameRaw))
+                {
+                    episode.ChineseNameRaw = TitleOfSpecialEpisode(anitomyEpisodeType);
+                    episode.OriginalNameRaw = Path.GetFileNameWithoutExtension(_context.Info.Path);
                 }
                 return episode;
             }

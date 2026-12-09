@@ -30,6 +30,39 @@ public class Episode
         Assert.IsTrue(_provider.Order < 0);
     }
 
+    [DataTestMethod]
+    [DataRow(EpisodeParserType.Basic)]
+    [DataRow(EpisodeParserType.AnitomySharp)]
+    [DataRow(EpisodeParserType.Torrent)]
+    public async Task UntitledEpisodeLeavesTitlesAvailableForLaterProviders(EpisodeParserType parser)
+    {
+        var previousParser = _plugin.Configuration.EpisodeParser;
+        try
+        {
+            _plugin.Configuration.EpisodeParser = parser;
+            var result = await _provider.GetMetadata(new EpisodeInfo
+            {
+                Path = FakePath.CreateFile("Untitled Series/Untitled Series - 01.mkv"),
+                IndexNumber = 1,
+                ParentIndexNumber = 1,
+                ProviderIds = new() { [Constants.ProviderName] = "1740476" },
+                SeriesProviderIds = new() { [Constants.ProviderName] = "698032" },
+            }, _token);
+
+            Assert.IsTrue(result.HasMetadata);
+            Assert.IsNull(result.Item.Name);
+            Assert.IsNull(result.Item.OriginalTitle);
+            Assert.AreEqual("1740476", result.Item.ProviderIds[Constants.ProviderName]);
+            Assert.AreEqual(1, result.Item.IndexNumber);
+            Assert.AreEqual(1, result.Item.ParentIndexNumber);
+            Assert.AreEqual(new DateTime(2026, 10, 4), result.Item.PremiereDate);
+        }
+        finally
+        {
+            _plugin.Configuration.EpisodeParser = previousParser;
+        }
+    }
+
     [TestMethod]
     public async Task EpisodeInfo()
     {

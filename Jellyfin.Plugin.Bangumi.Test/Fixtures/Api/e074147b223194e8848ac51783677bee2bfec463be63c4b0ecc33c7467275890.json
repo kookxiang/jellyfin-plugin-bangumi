@@ -1,0 +1,6 @@
+{
+  "Request": "GET /v0/episodes/1740476\n",
+  "Status": 200,
+  "Body": "{\"airdate\":\"2026-10-04\",\"name\":\"\",\"name_cn\":\"\",\"duration\":\"\",\"desc\":\"\",\"ep\":1,\"sort\":1,\"id\":1740476,\"subject_id\":698032,\"comment\":16,\"type\":0,\"disc\":0,\"duration_seconds\":0}",
+  "Location": null
+}
