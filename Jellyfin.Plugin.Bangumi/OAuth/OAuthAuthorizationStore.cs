@@ -19,21 +19,21 @@ public sealed class OAuthAuthorizationStore
         _utcNow = utcNow;
     }
 
-    public OAuthAuthorization Create(Guid userId, string callbackUrl, string serverUrl)
+    public OAuthAuthorization Create(Guid userId, string callbackUrl, string serverUrl, string? clientId = null)
     {
         RemoveExpired();
         var state = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .TrimEnd('=')
             .Replace('+', '-')
             .Replace('/', '_');
-        var authorization = new OAuthAuthorization(state, userId, callbackUrl, serverUrl, _utcNow().Add(Lifetime));
+        var authorization = new OAuthAuthorization(state, userId, callbackUrl, serverUrl, clientId, _utcNow().Add(Lifetime));
         _states[state] = authorization;
         return authorization;
     }
 
     public OAuthAuthorization? Consume(string state)
     {
-        if (!_states.TryRemove(state, out var authorization) || authorization.ExpiresAt <= _utcNow())
+        if (string.IsNullOrEmpty(state) || !_states.TryRemove(state, out var authorization) || authorization.ExpiresAt <= _utcNow())
             return null;
         return authorization;
     }
@@ -51,4 +51,5 @@ public sealed record OAuthAuthorization(
     Guid UserId,
     string CallbackUrl,
     string ServerUrl,
+    string? ClientId,
     DateTimeOffset ExpiresAt);

@@ -16,8 +16,11 @@ public class OAuthStore
     public OAuthStore(IApplicationPaths applicationPaths)
     {
         _applicationPaths = applicationPaths;
+        Applications = new OAuthApplicationStore(applicationPaths.PluginConfigurationsPath);
         Load();
     }
+
+    internal OAuthApplicationStore Applications { get; }
 
     private string StorePath => Path.Join(_applicationPaths.PluginConfigurationsPath, "Jellyfin.Plugin.Bangumi.OAuth.dat");
 

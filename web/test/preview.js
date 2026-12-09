@@ -33,6 +33,7 @@ const config = {
 let saved,
     loads = 0;
 let confirmed = false;
+let oauthClientId = '';
 let relationScenario = 'normal';
 const toolCalls = [];
 let directoryType;
@@ -121,6 +122,7 @@ const services = {
             saved = value;
         },
         getUrl: (path) => path,
+        serverAddress: () => location.origin + '/jellyfin',
         setRequestHeaders: (headers) => {
             headers.Authorization = 'MediaBrowser mock';
         },
@@ -132,6 +134,8 @@ const services = {
             { Id: 'another', Name: '其他用户' },
         ],
         getJSON: async (url) => {
+            if (url.endsWith('/OAuth/Application'))
+                return { clientId: oauthClientId, callbackUrl: location.origin + '/jellyfin/Plugins/Bangumi/OAuth' };
             if (url.includes('/MediaLibrary/Libraries'))
                 return [{ Id: '11111111-1111-1111-1111-111111111111', Name: '动漫' }];
             const state = new URLSearchParams(location.search).get('auth');
@@ -154,6 +158,11 @@ const services = {
                 : null;
         },
         fetch: async ({ url, data, type }) => {
+            if (url.endsWith('/OAuth/Application') && type === 'POST') {
+                const payload = JSON.parse(data);
+                oauthClientId = payload.action === 'replace' ? payload.clientId : '';
+                return new Response(null, { status: 204 });
+            }
             if (url.includes('/MediaLibrary/Items') || url.includes('/MediaLibrary/Folders/'))
                 toolCalls.push({ url, data });
             if (url.includes('/MediaLibrary/Folders/')) {
@@ -924,6 +933,34 @@ document.querySelector('#run').onclick = async () => {
         document.querySelector('#page').dispatchEvent(new Event('viewshow'));
         await tick();
         assert(loads === before + 2, '缓存页面重进可恢复');
+        root.querySelector('[data-target=account]').click();
+        const appId = root.querySelector('#oauth-app-id');
+        const secret = root.querySelector('#oauth-app-secret');
+        const replace = root.querySelector('#oauth-app-replace');
+        appId.closest('details').open = true;
+        assert(
+            root.querySelector('#oauth-callback').value.endsWith('/jellyfin/Plugins/Bangumi/OAuth'),
+            '回调包含实例路径',
+        );
+        appId.value = 'preview';
+        replace.click();
+        await tick();
+        assert(!oauthClientId, '缺少 Secret 时保留设置');
+        secret.value = crypto.randomUUID();
+        root.querySelector('#bangumiConfigurationForm').requestSubmit();
+        await tick();
+        assert(!JSON.stringify(saved).includes(secret.value), '通用配置不会提交 Secret');
+        replace.click();
+        await tick();
+        assert(oauthClientId === 'preview' && !secret.value, '替换成功后清空输入框');
+        root.querySelector('#oauth-app-clear').click();
+        assert(oauthClientId === 'preview', '取消清除会保留设置');
+        confirmed = true;
+        root.querySelector('#oauth-app-clear').click();
+        await tick();
+        confirmed = false;
+        assert(!oauthClientId && root.querySelector('#oauth-app-clear').disabled, '明确清除后恢复默认');
+        appId.closest('details').open = false;
         report.textContent =
             'PASS：工具扫描/确认/修正/刷新、自定义下拉/键盘/动态选项、Checkbox 标签/禁用/状态、样式隔离、保存类型、未知字段、校验、菜单、正则、媒体库弹窗、重复事件、重新挂载、缓存恢复';
     } catch (error) {

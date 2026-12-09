@@ -1,6 +1,7 @@
 <div class="page type-interior pluginConfigurationPage" data-role="page" id="bangumiConfigurationPage">
     <div data-role="content">
         <div class="content-primary">
+            <form id="oauth-app-form" method="post" aria-label="实例 OAuth 应用"></form>
             <form id="bangumiConfigurationForm">
                 <div class="bangumi-settings-layout">
                     <bangumi-navigation aria-label="设置导航" role="navigation">
@@ -28,6 +29,59 @@
                             <div class="bangumi-settings-module">
                                 <h2 class="bangumi-settings-heading">账号授权</h2>
                                 <bangumi-oauth-container></bangumi-oauth-container>
+                                <details class="bangumi-sync-subsection">
+                                    <summary>实例 OAuth 应用</summary>
+                                    <p class="fieldDescription" id="oauth-app-status" role="status">
+                                        正在读取应用设置…
+                                    </p>
+                                    <label for="oauth-callback">在 Bangumi 应用中登记的回调地址</label>
+                                    <input
+                                        class="emby-input"
+                                        data-config-ignore
+                                        id="oauth-callback"
+                                        type="url"
+                                        readonly />
+                                    <button class="raised emby-button" id="oauth-copy" type="button">
+                                        复制回调地址
+                                    </button>
+                                    <p class="fieldDescription">
+                                        更换或清除应用后，原应用签发的绑定可能需要重新授权才能续期。
+                                    </p>
+                                    <div class="inputContainer">
+                                        <label for="oauth-app-id">新 App ID（必填）</label>
+                                        <input
+                                            class="emby-input"
+                                            data-config-ignore
+                                            id="oauth-app-id"
+                                            form="oauth-app-form"
+                                            required
+                                            pattern=".*\S.*"
+                                            autocapitalize="none"
+                                            spellcheck="false" />
+                                    </div>
+                                    <div class="inputContainer">
+                                        <label for="oauth-app-secret">新 Client Secret（必填）</label>
+                                        <input
+                                            class="emby-input"
+                                            data-config-ignore
+                                            id="oauth-app-secret"
+                                            form="oauth-app-form"
+                                            required
+                                            pattern=".*\S.*"
+                                            type="password"
+                                            autocomplete="new-password" />
+                                    </div>
+                                    <button
+                                        class="raised emby-button"
+                                        id="oauth-app-replace"
+                                        form="oauth-app-form"
+                                        disabled>
+                                        保存并替换应用
+                                    </button>
+                                    <button class="raised emby-button" id="oauth-app-clear" type="button" disabled>
+                                        清除自定义应用
+                                    </button>
+                                </details>
                                 <div class="bangumi-sync-subsection">
                                     <h3 class="bangumi-settings-subheading" id="playback-sync-heading">播放状态同步</h3>
                                     <bangumi-checkbox-group aria-labelledby="playback-sync-heading">

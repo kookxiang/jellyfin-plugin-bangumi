@@ -36,6 +36,7 @@ function createAccountController(container: any, services: Services, selfService
     let active = false;
     let generation = 0;
     let oauthUsers: { id: string; name: string }[] = [];
+    let callbackOrigin = window.location.origin;
     let selectedBangumiUserName = '';
 
     function wrapLoading(promise: Promise<unknown>) {
@@ -48,7 +49,7 @@ function createAccountController(container: any, services: Services, selfService
     }
 
     function windowMessageHandler(e) {
-        if (e.origin === window.location.origin && e.data === 'BANGUMI-OAUTH-COMPLETE') {
+        if (e.origin === callbackOrigin && e.data === 'BANGUMI-OAUTH-COMPLETE') {
             wrapLoading(loadOAuthState());
         }
     }
@@ -265,8 +266,12 @@ function createAccountController(container: any, services: Services, selfService
                       ? '授权已过期'
                       : '已授权';
                 const hint = container.querySelector('.bangumi-account-hint');
-                hint.hidden = !data?.expired;
-                hint.textContent = data?.expired ? '请重新授权以恢复播放状态同步。' : '';
+                hint.hidden = !data?.expired && !data?.applicationChanged;
+                hint.textContent = data?.applicationChanged
+                    ? '原授权应用已更改，请重新授权以恢复续期。'
+                    : data?.expired
+                      ? '请重新授权以恢复播放状态同步。'
+                      : '';
                 if (!data) {
                     updateOAuthAction(false);
                     container.querySelector('#bangumi-oauth-btn').style.display = '';
@@ -355,6 +360,7 @@ function createAccountController(container: any, services: Services, selfService
                 createAuthorizationUrl()
                     .then(function (authorizationUrl) {
                         if (!popup) throw new Error('浏览器阻止了授权窗口');
+                        callbackOrigin = new URL(new URL(authorizationUrl).searchParams.get('redirect_uri')).origin;
                         popup.location.href = authorizationUrl;
                     })
                     .catch(function (error) {
