@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="referrer" content="no-referrer" />
+        <meta name="robots" content="noindex" />
+        <title>连接 Bangumi</title>
+        <style>
+            :root {
+                color-scheme: light dark;
+                font:
+                    16px/1.55 system-ui,
+                    sans-serif;
+            }
+            body {
+                margin: 0;
+                background: Canvas;
+                color: CanvasText;
+            }
+            main {
+                box-sizing: border-box;
+                max-width: 34rem;
+                margin: 10vh auto 0;
+                padding: 1.5rem;
+            }
+            h1 {
+                font-size: 1.6rem;
+                margin: 0 0 0.75rem;
+            }
+            p {
+                margin: 0 0 1.25rem;
+                overflow-wrap: anywhere;
+            }
+            label,
+            input {
+                display: block;
+            }
+            input,
+            button {
+                box-sizing: border-box;
+                font: inherit;
+                border-radius: 0.45rem;
+                padding: 0.6rem 0.8rem;
+            }
+            input {
+                width: 100%;
+                margin: 0.35rem 0 0.85rem;
+                border: 1px solid GrayText;
+            }
+            button {
+                background: #b92f6a;
+                color: white;
+                border: 0;
+                cursor: pointer;
+            }
+            :focus-visible {
+                outline: 2px solid Highlight;
+                outline-offset: 3px;
+            }
+            #error {
+                margin-top: 0.75rem;
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>连接 Bangumi</h1>
+            <p id="status" role="status">输入你的 Jellyfin 或 Emby 服务器地址，然后在服务器里开始 Bangumi 授权。</p>
+            <button id="authorize" type="button" hidden>前往 Bangumi 授权</button>
+            <form id="server-form">
+                <label for="server">服务器地址</label>
+                <input
+                    id="server"
+                    type="url"
+                    placeholder="https://media.example.com/jellyfin"
+                    autocomplete="url"
+                    required />
+                <button id="continue" type="submit">打开服务器</button>
+                <p id="error" role="alert" hidden></p>
+            </form>
+        </main>
+        <script>
+            'use strict';
+
+            const status = document.querySelector('#status');
+            const form = document.querySelector('#server-form');
+            const serverInput = document.querySelector('#server');
+            const authorizeButton = document.querySelector('#authorize');
+            const continueButton = document.querySelector('#continue');
+            const error = document.querySelector('#error');
+            const addressKey = 'bangumi-server';
+            const sessionKey = (state) => `bangumi-oauth:${state}`;
+            const officialOrigins = new Set(['https://bgm.tv', 'https://bangumi.tv', 'https://chii.in']);
+            const callbackPaths = new Map([
+                ['jellyfin', '/Plugins/Bangumi/OAuth'],
+                ['emby', '/Bangumi/OAuth'],
+            ]);
+            const statePattern = /^[\w-]{43}$/;
+            const addressOnly = location.origin + location.pathname;
+            let result;
+
+            function httpUrl(value) {
+                try {
+                    const url = new URL(value);
+                    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+                    return url;
+                } catch {
+                    return null;
+                }
+            }
+
+            function serverAddress(value) {
+                const url = httpUrl(value);
+                return url && !url.search && !url.hash ? url.href.replace(/\/+$/, '') : null;
+            }
+
+            function storedAddress() {
+                try {
+                    return localStorage.getItem(addressKey) || '';
+                } catch {
+                    return '';
+                }
+            }
+
+            function showError(message) {
+                error.textContent = message;
+                error.hidden = false;
+            }
+
+            function start(params) {
+                const authorization = httpUrl(params.get('authorize'));
+                const server = serverAddress(params.get('server'));
+                const callbackPath = callbackPaths.get(params.get('platform'));
+                const opener = httpUrl(params.get('opener'))?.origin;
+                const state = authorization?.searchParams.get('state');
+                if (
+                    !authorization ||
+                    !authorization.pathname.endsWith('/oauth/authorize') ||
+                    !statePattern.test(state) ||
+                    authorization.searchParams.get('redirect_uri') !== addressOnly ||
+                    !server ||
+                    !callbackPath
+                ) {
+                    status.textContent = '授权链接无效。请打开服务器，重新开始 Bangumi 授权。';
+                    return;
+                }
+
+                const begin = () => {
+                    try {
+                        sessionStorage.setItem(sessionKey(state), JSON.stringify({ server, callbackPath, opener }));
+                    } catch {
+                        status.textContent = '浏览器无法保存本次授权会话。请允许站点存储后重新授权。';
+                        form.hidden = false;
+                        authorizeButton.hidden = true;
+                        return;
+                    }
+                    location.replace(authorization.href);
+                };
+
+                form.hidden = true;
+                status.textContent = '正在打开 Bangumi 授权页…';
+                if (officialOrigins.has(authorization.origin)) {
+                    begin();
+                } else {
+                    status.textContent = `此服务器使用 ${authorization.origin} 进行 Bangumi 授权。`;
+                    authorizeButton.hidden = false;
+                    authorizeButton.addEventListener('click', begin, { once: true });
+                }
+            }
+
+            function finish(params) {
+                const state = params.get('state');
+                const code = params.has('error') ? null : params.get('code');
+                let pending;
+                if (statePattern.test(state)) {
+                    try {
+                        const key = sessionKey(state);
+                        pending = JSON.parse(sessionStorage.getItem(key));
+                        sessionStorage.removeItem(key);
+                    } catch {
+                        // An unavailable session cannot be routed to an instance.
+                    }
+                }
+                if (!pending) {
+                    status.textContent = '此标签页找不到授权会话。请打开服务器，重新开始 Bangumi 授权。';
+                    return;
+                }
+                const opener = pending.opener && window.opener;
+                if (opener) {
+                    opener.postMessage({ type: 'BANGUMI-OAUTH-RESULT', state, code }, pending.opener);
+                }
+                if (!code) {
+                    status.textContent = 'Bangumi 授权未完成。请返回服务器后重试。';
+                    return;
+                }
+                result = { ...pending, state, code };
+                status.textContent = opener
+                    ? '如果原窗口没有完成绑定，请输入发起本次授权的服务器地址。'
+                    : '请输入发起本次授权的服务器地址，完成绑定。';
+                continueButton.textContent = '返回服务器并完成绑定';
+            }
+
+            serverInput.value = storedAddress();
+            form.addEventListener('submit', (event) => {
+                event.preventDefault();
+                error.hidden = true;
+                const server = serverAddress(serverInput.value.trim());
+                if (!server) return showError('请输入完整的 HTTP 或 HTTPS 地址，可包含端口和路径。');
+                if (result && result.server !== server) return showError('地址与发起本次授权的服务器不一致。');
+                try {
+                    localStorage.setItem(addressKey, server);
+                } catch {
+                    /* The address can still be opened. */
+                }
+
+                if (!result) {
+                    location.assign(server + '/');
+                    return;
+                }
+                const callback = new URL(server + result.callbackPath);
+                callback.search = new URLSearchParams({ code: result.code, state: result.state }).toString();
+                location.replace(callback.href);
+            });
+
+            const callback = new URLSearchParams(location.search);
+            const launch = new URLSearchParams(location.hash.slice(1));
+            if (callback.has('code') || callback.has('error') || callback.has('state')) {
+                history.replaceState(null, '', addressOnly);
+                finish(callback);
+            } else if (launch.has('authorize')) {
+                history.replaceState(null, '', addressOnly);
+                start(launch);
+            }
+        </script>
+    </body>
+</html>

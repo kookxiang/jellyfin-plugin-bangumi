@@ -1,0 +1,6 @@
+name = "jellyfin-plugin-bangumi-oauth"
+compatibility_date = "2026-12-09"
+
+[assets]
+directory = "."
+html_handling = "none"

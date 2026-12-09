@@ -17,10 +17,12 @@ namespace Jellyfin.Plugin.Bangumi.OAuth;
 
 internal sealed class OAuthApplication(string clientId, string clientSecret, string? callbackUrl)
 {
-    internal static readonly OAuthApplication BuiltIn = new(OAuthController.ApplicationId, OAuthController.ApplicationSecret, null);
+    internal const string PublicCallbackUrl = "https://jellyfin-plugin-bangumi.kookxiang.dev/oauth.html";
+    internal static readonly OAuthApplication BuiltIn = new(OAuthController.ApplicationId, OAuthController.ApplicationSecret, PublicCallbackUrl);
     public string ClientId { get; } = clientId;
     public string ClientSecret { get; } = clientSecret;
     public string? CallbackUrl { get; } = callbackUrl;
+    internal bool UsesPublicCallback => ClientId == OAuthController.ApplicationId;
 
     internal static string CallbackFor(string? prefix)
     {
@@ -35,13 +37,24 @@ internal sealed class OAuthApplication(string clientId, string clientSecret, str
 #endif
     }
 
-    internal string Authorize(OAuthAuthorizationStore states, Guid userId, string prefix)
+    internal OAuthLaunch Authorize(OAuthAuthorizationStore states, Guid userId, string prefix)
     {
         var instanceCallback = CallbackFor(prefix);
-        var authorization = states.Create(userId, CallbackUrl ?? instanceCallback, prefix,
-            CallbackUrl == null ? null : ClientId);
-        return $"{BangumiApi.BaseWebsiteUrl}/oauth/authorize?client_id={Uri.EscapeDataString(ClientId)}"
+        var relay = UsesPublicCallback;
+        var callbackUrl = relay ? PublicCallbackUrl : CallbackUrl ?? instanceCallback;
+        var authorization = states.Create(userId, callbackUrl, prefix, ReferenceEquals(this, BuiltIn) ? null : ClientId);
+        var url = $"{BangumiApi.BaseWebsiteUrl}/oauth/authorize?client_id={Uri.EscapeDataString(ClientId)}"
             + $"&redirect_uri={Uri.EscapeDataString(authorization.CallbackUrl)}&response_type=code&state={authorization.State}";
+        if (relay)
+        {
+#if EMBY
+            const string platform = "emby";
+#else
+            const string platform = "jellyfin";
+#endif
+            url = $"{PublicCallbackUrl}#authorize={Uri.EscapeDataString(url)}&server={Uri.EscapeDataString(prefix)}&platform={platform}";
+        }
+        return new OAuthLaunch(url, authorization.State, authorization.CallbackUrl, relay);
     }
 
     internal async Task<OAuthUser> ExchangeCode(OAuthHttpClient client, OAuthAuthorization session, string code)
@@ -85,3 +98,5 @@ internal sealed class OAuthApplication(string clientId, string clientSecret, str
         return user;
     }
 }
+
+internal sealed record OAuthLaunch(string Url, string State, string CallbackUrl, bool Relay);

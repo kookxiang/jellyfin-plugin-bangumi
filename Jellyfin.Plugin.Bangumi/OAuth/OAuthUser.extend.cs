@@ -49,7 +49,8 @@ public partial class OAuthUser
             throw new InvalidOperationException("此绑定没有续期令牌。");
         var application = applications.Resolve(OAuthClientId, OAuthRedirectUri)
             ?? throw new InvalidOperationException("原授权应用已更改，请重新授权。");
-        var newUser = await application.RequestToken(httpClient, "refresh_token", RefreshToken, OAuthRedirectUri, cancellationToken);
+        var redirectUri = application.UsesPublicCallback ? OAuthApplication.PublicCallbackUrl : OAuthRedirectUri;
+        var newUser = await application.RequestToken(httpClient, "refresh_token", RefreshToken, redirectUri, cancellationToken);
         AccessToken = newUser.AccessToken;
         RefreshToken = newUser.RefreshToken;
         ExpireTime = newUser.ExpireTime;

@@ -53,7 +53,7 @@ export function createController(container, host) {
         callback.value = data.callbackUrl;
         applicationStatus.textContent = data.clientId
             ? '当前 App ID：' + data.clientId + '。保存其他设置会保留此应用。'
-            : '当前使用默认应用。若 Bangumi 拒绝默认回调，请登记下方地址并填写自己的应用凭据。';
+            : '当前使用内置应用。若要使用自己的应用，请在 Bangumi 登记下方地址并填写应用凭据。';
         replace.disabled = false;
         clear.disabled = !data.clientId;
     }

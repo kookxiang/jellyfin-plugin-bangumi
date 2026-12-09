@@ -36,7 +36,7 @@ function createAccountController(container: any, services: Services, selfService
     let active = false;
     let generation = 0;
     let oauthUsers: { id: string; name: string }[] = [];
-    let callbackOrigin = window.location.origin;
+    let authorizationPopup: { window: Window; origin: string; state: string; relay: boolean } | undefined;
     let selectedBangumiUserName = '';
 
     function wrapLoading(promise: Promise<unknown>) {
@@ -48,10 +48,31 @@ function createAccountController(container: any, services: Services, selfService
             .finally(() => Dashboard.hideLoadingMsg());
     }
 
-    function windowMessageHandler(e) {
-        if (e.origin === callbackOrigin && e.data === 'BANGUMI-OAUTH-COMPLETE') {
+    function windowMessageHandler(e: MessageEvent) {
+        const pending = authorizationPopup;
+        if (!pending || e.source !== pending.window || e.origin !== pending.origin) return;
+        if (!pending.relay && e.data === 'BANGUMI-OAUTH-COMPLETE') {
+            authorizationPopup = undefined;
             wrapLoading(loadOAuthState());
+            return;
         }
+        if (!pending.relay || e.data?.type !== 'BANGUMI-OAUTH-RESULT' || e.data.state !== pending.state) return;
+        authorizationPopup = undefined;
+        pending.window.close();
+        if (typeof e.data.code !== 'string' || !e.data.code) {
+            Dashboard.alert('Bangumi 授权未完成，请重新授权。');
+            return;
+        }
+        wrapLoading(
+            ApiClient.fetch({
+                url: ApiClient.getUrl('/Plugins/Bangumi/OAuth/Complete'),
+                type: 'POST',
+                data: { code: e.data.code, state: pending.state },
+            }).then((response) => {
+                if (response?.ok === false) throw new Error('Bangumi 授权未完成，请重新授权。');
+                return loadOAuthState();
+            }),
+        );
     }
 
     function normalizeUserId(userId) {
@@ -74,7 +95,7 @@ function createAccountController(container: any, services: Services, selfService
         return selfService ? path : path + '?userId=' + encodeURIComponent(getSelectedUserId());
     }
 
-    async function createAuthorizationUrl() {
+    async function createAuthorization() {
         const response = await ApiClient.fetch({
             url: ApiClient.getUrl(getOAuthRequestPath('/Plugins/Bangumi/OAuth/Authorization')),
             type: 'POST',
@@ -82,8 +103,8 @@ function createAccountController(container: any, services: Services, selfService
         });
         if (response && response.ok === false) throw new Error('无法创建 Bangumi 授权会话');
         const result = response && typeof response.json === 'function' ? await response.json() : response;
-        if (!result?.url) throw new Error('服务器未返回授权地址');
-        return result.url;
+        if (!result?.url || !result.callbackUrl || !result.state) throw new Error('服务器未返回授权会话');
+        return result as { url: string; callbackUrl: string; state: string; relay: boolean };
     }
 
     function copyAuthorizationText(text) {
@@ -356,12 +377,23 @@ function createAccountController(container: any, services: Services, selfService
         var isCurrentUser = normalizeUserId(getSelectedUserId()) === normalizeUserId(ApiClient.getCurrentUserId());
         if (isCurrentUser) {
             const popup = window.open('', '_blank');
+            if (!popup) return Dashboard.alert('浏览器阻止了授权窗口');
             wrapLoading(
-                createAuthorizationUrl()
-                    .then(function (authorizationUrl) {
-                        if (!popup) throw new Error('浏览器阻止了授权窗口');
-                        callbackOrigin = new URL(new URL(authorizationUrl).searchParams.get('redirect_uri')).origin;
-                        popup.location.href = authorizationUrl;
+                createAuthorization()
+                    .then(function (authorization) {
+                        const url = new URL(authorization.url);
+                        if (authorization.relay) {
+                            const launch = new URLSearchParams(url.hash.slice(1));
+                            launch.set('opener', window.location.origin);
+                            url.hash = launch.toString();
+                        }
+                        authorizationPopup = {
+                            window: popup,
+                            origin: new URL(authorization.callbackUrl).origin,
+                            state: authorization.state,
+                            relay: authorization.relay,
+                        };
+                        popup.location.replace(url.href);
                     })
                     .catch(function (error) {
                         popup?.close();
@@ -372,8 +404,8 @@ function createAccountController(container: any, services: Services, selfService
         }
 
         wrapLoading(
-            createAuthorizationUrl()
-                .then(copyAuthorizationText)
+            createAuthorization()
+                .then(({ url }) => copyAuthorizationText(url))
                 .then(
                     function () {
                         Dashboard.alert('已复制 ' + getSelectedUserName() + ' 的 Bangumi 授权链接');

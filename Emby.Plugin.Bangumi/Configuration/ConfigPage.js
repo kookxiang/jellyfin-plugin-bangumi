@@ -6,6 +6,7 @@ define(['baseView', 'emby-scroller', 'emby-select', 'emby-input', 'emby-checkbox
         var pluginId = "41b59f1b-a6cf-474a-b416-785379cbd856";
         var container = document.querySelector('#bangumiConfigurationPage:not(.hide)');
         var configuration = {};
+        let authorizationPopup;
 
         function serverPrefix() {
             var url = new URL(ApiClient.getUrl('/Bangumi/OAuth'));
@@ -38,7 +39,7 @@ define(['baseView', 'emby-scroller', 'emby-select', 'emby-input', 'emby-checkbox
             callback.value = data.callbackUrl;
             applicationStatus.textContent = data.clientId
                 ? '当前 App ID：' + data.clientId + '。保存其他设置会保留此应用。'
-                : '当前使用默认应用。若 Bangumi 拒绝默认回调，请登记下方地址并填写自己的应用凭据。';
+                : '当前使用内置应用。若要使用自己的应用，请在 Bangumi 登记下方地址并填写应用凭据。';
             replace.disabled = false;
             clear.disabled = !data.clientId;
         }
@@ -70,9 +71,28 @@ define(['baseView', 'emby-scroller', 'emby-select', 'emby-input', 'emby-checkbox
         });
 
         function windowMessageHandler(e) {
-            if (e.origin === new URL(callback.value || serverPrefix()).origin && e.data === 'BANGUMI-OAUTH-COMPLETE') {
+            const pending = authorizationPopup;
+            if (!pending || e.source !== pending.window || e.origin !== pending.origin) return;
+            if (!pending.relay && e.data === 'BANGUMI-OAUTH-COMPLETE') {
+                authorizationPopup = undefined;
                 wrapLoading(loadOAuthState());
+                return;
             }
+            if (!pending.relay || e.data?.type !== 'BANGUMI-OAUTH-RESULT' || e.data.state !== pending.state) return;
+            authorizationPopup = undefined;
+            pending.window.close();
+            if (typeof e.data.code !== 'string' || !e.data.code) {
+                Dashboard.alert('Bangumi 授权未完成，请重新授权。');
+                return;
+            }
+            wrapLoading(ApiClient.fetch({
+                url: ApiClient.getUrl('/Bangumi/OAuth/Complete'),
+                type: 'POST',
+                data: { code: e.data.code, state: pending.state },
+            }).then((response) => {
+                if (response?.ok === false) throw new Error();
+                return loadOAuthState();
+            }).catch(() => Dashboard.alert('Bangumi 授权未完成，请重新授权。')));
         }
 
         function loadOAuthState() {
@@ -158,8 +178,20 @@ define(['baseView', 'emby-scroller', 'emby-select', 'emby-input', 'emby-checkbox
                 data: { prefix: serverPrefix() }
             }).then(async function (response) {
                 var result = typeof response.json === 'function' ? await response.json() : response;
-                if (!result.url) throw new Error();
-                popup.location.href = result.url;
+                if (!result?.url || !result.callbackUrl || !result.state) throw new Error();
+                const url = new URL(result.url);
+                if (result.relay) {
+                    const launch = new URLSearchParams(url.hash.slice(1));
+                    launch.set('opener', window.location.origin);
+                    url.hash = launch.toString();
+                }
+                authorizationPopup = {
+                    window: popup,
+                    origin: new URL(result.callbackUrl).origin,
+                    state: result.state,
+                    relay: result.relay,
+                };
+                popup.location.replace(url.href);
             }).catch(function () {
                 popup.close();
                 Dashboard.alert('无法创建授权会话，请重新打开设置。');

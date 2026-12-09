@@ -52,6 +52,9 @@ internal sealed class OAuthApplicationStore(string directory)
     {
         if (clientId == null) return OAuthApplication.BuiltIn;
         var current = Read();
-        return current?.ClientId == clientId && current.CallbackUrl == callbackUrl ? current : null;
+        if (current?.ClientId != clientId) return null;
+        return current.CallbackUrl == callbackUrl || (current.UsesPublicCallback && callbackUrl == OAuthApplication.PublicCallbackUrl)
+            ? current
+            : null;
     }
 }

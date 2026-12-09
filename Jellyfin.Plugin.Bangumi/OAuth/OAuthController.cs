@@ -116,7 +116,7 @@ public class OAuthController(
 
     [HttpPost("OAuth/Authorization")]
     [Authorize]
-    public async Task<ActionResult<Dictionary<string, string>>> CreateAuthorization(
+    public async Task<ActionResult> CreateAuthorization(
         [FromForm(Name = "prefix")] string urlPrefix,
         [FromQuery] string? userId = null)
     {
@@ -125,7 +125,8 @@ public class OAuthController(
         try
         {
             var app = store.Applications.Read() ?? OAuthApplication.BuiltIn;
-            return new Dictionary<string, string> { ["url"] = app.Authorize(authorizationStore, targetUserId.Value, urlPrefix) };
+            var launch = app.Authorize(authorizationStore, targetUserId.Value, urlPrefix);
+            return Ok(new { url = launch.Url, state = launch.State, callbackUrl = launch.CallbackUrl, relay = launch.Relay });
         }
         catch (ArgumentException) { return BadRequest(); }
     }
@@ -141,16 +142,8 @@ public class OAuthController(
         if (authorization == null || userManager.GetUserById(authorization.UserId) == null)
             return BadRequest();
 
-        var app = store.Applications.Resolve(authorization.ClientId, authorization.CallbackUrl);
-        if (app == null) return BadRequest("授权应用已更改，请重新授权。");
-        using var httpClient = api.GetHttpClient();
-        OAuthUser result;
-        try { result = await app.ExchangeCode(httpClient, authorization, code); }
-        catch (HttpRequestException) { return BadRequest("Bangumi 拒绝了授权码请求。"); }
-        await result.GetProfile(api);
-        store.Load();
-        store.Set(authorization.UserId, result);
-        store.Save();
+        var error = await CompleteAuthorization(authorization, code);
+        if (error != null) return BadRequest(error);
         var targetOrigin = JsonSerializer.Serialize(new Uri(authorization.ServerUrl).GetLeftPart(UriPartial.Authority));
         return Content("""
             <!doctype html>
@@ -161,6 +154,35 @@ public class OAuthController(
             <script>if (window.opener) { window.opener.postMessage('BANGUMI-OAUTH-COMPLETE', TARGET_ORIGIN); window.close(); }</script>
             </body></html>
             """.Replace("TARGET_ORIGIN", targetOrigin, StringComparison.Ordinal), "text/html");
+    }
+
+    [HttpPost("OAuth/Complete")]
+    [Authorize]
+    public async Task<ActionResult> CompleteRelayAuthorization([FromForm] string code, [FromForm] string state)
+    {
+        var userId = await GetTargetUserId(null);
+        if (userId == null) return Forbid();
+        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(state)) return BadRequest();
+        var authorization = authorizationStore.ConsumeRelay(state, userId.Value);
+        if (authorization == null) return BadRequest("授权会话已失效，请重新授权。");
+        var error = await CompleteAuthorization(authorization, code);
+        return error == null ? NoContent() : BadRequest(error);
+    }
+
+    private async Task<string?> CompleteAuthorization(OAuthAuthorization authorization, string code)
+    {
+        var app = store.Applications.Resolve(authorization.ClientId, authorization.CallbackUrl);
+        if (app == null) return "授权应用已更改，请重新授权。";
+        using var httpClient = api.GetHttpClient();
+        OAuthUser result;
+        try { result = await app.ExchangeCode(httpClient, authorization, code); }
+        catch (HttpRequestException) { return "Bangumi 拒绝了授权码请求。"; }
+        catch (JsonException) { return "Bangumi 返回了无效的授权响应。"; }
+        await result.GetProfile(api);
+        store.Load();
+        store.Set(authorization.UserId, result);
+        store.Save();
+        return null;
     }
 
     [HttpPatch("AccessToken")]

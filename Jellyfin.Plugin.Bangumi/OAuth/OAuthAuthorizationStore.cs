@@ -31,6 +31,14 @@ public sealed class OAuthAuthorizationStore
         return authorization;
     }
 
+    internal OAuthAuthorization? ConsumeRelay(string state, Guid userId)
+    {
+        if (string.IsNullOrEmpty(state) || !_states.TryGetValue(state, out var pending)
+            || pending.UserId != userId || pending.CallbackUrl != OAuthApplication.PublicCallbackUrl)
+            return null;
+        return Consume(state);
+    }
+
     public OAuthAuthorization? Consume(string state)
     {
         if (string.IsNullOrEmpty(state) || !_states.TryRemove(state, out var authorization) || authorization.ExpiresAt <= _utcNow())

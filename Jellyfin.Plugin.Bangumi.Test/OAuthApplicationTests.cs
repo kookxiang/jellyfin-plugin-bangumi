@@ -61,7 +61,9 @@ public class OAuthApplicationTests
         var app = tokens.Applications.Read()!;
         var states = new OAuthAuthorizationStore();
         var userId = Guid.NewGuid();
-        var url = new Uri(app.Authorize(states, userId, "http://lan.example/alias"));
+        var launch = app.Authorize(states, userId, "http://lan.example/alias");
+        Assert.IsFalse(launch.Relay);
+        var url = new Uri(launch.Url);
         var query = QueryHelpers.ParseQuery(url.Query);
         Assert.AreEqual("app+1", query["client_id"].ToString());
         Assert.AreEqual(Callback, query["redirect_uri"].ToString());
@@ -91,29 +93,60 @@ public class OAuthApplicationTests
     }
 
     [TestMethod]
+    public async Task ConfiguredDefaultAppId_UsesPublicCallbackAndConfiguredCredentials()
+    {
+        var store = new OAuthStore(_paths);
+        store.Applications.Update("replace", OAuthController.ApplicationId, _secret, Prefix);
+        var states = new OAuthAuthorizationStore();
+        var userId = Guid.NewGuid();
+        var launch = store.Applications.Read()!.Authorize(states, userId, Prefix);
+        Assert.IsTrue(launch.Relay);
+        Assert.AreEqual(OAuthApplication.PublicCallbackUrl, launch.CallbackUrl);
+
+        var session = states.ConsumeRelay(launch.State, userId)!;
+        using var client = new HttpClient(new TokenEndpoint(OAuthController.ApplicationId, _secret, launch.CallbackUrl));
+        var app = store.Applications.Resolve(session.ClientId, session.CallbackUrl)!;
+        var binding = await app.ExchangeCode(client, session, "code");
+        await binding.Refresh(client, store.Applications);
+        Assert.AreEqual("access2", binding.AccessToken);
+    }
+
+    [TestMethod]
     public async Task BuiltInAndLegacyBindings_IgnoreNewAppAndPersonalTokensNeverRefresh()
     {
         var store = new OAuthStore(_paths);
         var states = new OAuthAuthorizationStore();
-        var url = OAuthApplication.BuiltIn.Authorize(states, Guid.NewGuid(), Prefix);
-        var query = QueryHelpers.ParseQuery(new Uri(url).Query);
-        var session = states.Consume(query["state"].ToString())!;
+        var userId = Guid.NewGuid();
+        var launch = OAuthApplication.BuiltIn.Authorize(states, userId, Prefix);
+        var launchUrl = new Uri(launch.Url);
+        var fragment = QueryHelpers.ParseQuery(launchUrl.Fragment[1..]);
+        var query = QueryHelpers.ParseQuery(new Uri(fragment["authorize"].ToString()).Query);
+        Assert.IsTrue(launch.Relay);
+        Assert.AreEqual(OAuthApplication.PublicCallbackUrl, launchUrl.GetLeftPart(UriPartial.Path));
+        Assert.AreEqual(launch.CallbackUrl, query["redirect_uri"].ToString());
+        Assert.AreEqual(launch.State, query["state"].ToString());
+        Assert.AreEqual(Prefix, fragment["server"].ToString());
+        Assert.IsNull(states.ConsumeRelay(launch.State, Guid.NewGuid()));
+        var session = states.ConsumeRelay(launch.State, userId)!;
+        Assert.IsNull(states.ConsumeRelay(launch.State, userId));
         store.Applications.Update("replace", "other", _secret, Prefix);
 
         var app = store.Applications.Resolve(session.ClientId, session.CallbackUrl)!;
-        var endpoint = new TokenEndpoint(OAuthController.ApplicationId, OAuthController.ApplicationSecret, Callback);
+        var endpoint = new TokenEndpoint(OAuthController.ApplicationId, OAuthController.ApplicationSecret, OAuthApplication.PublicCallbackUrl);
         using var client = new HttpClient(endpoint);
         var binding = await app.ExchangeCode(client, session, "code");
         await binding.Refresh(client, store.Applications);
         CollectionAssert.AreEqual(new[] { "authorization_code", "refresh_token" }, endpoint.Grants);
 
         var legacy = JsonSerializer.Deserialize<OAuthUser>("""{"refresh_token":"renew"}""")!;
-        var legacyEndpoint = new TokenEndpoint(OAuthController.ApplicationId, OAuthController.ApplicationSecret, null);
+        var legacyEndpoint = new TokenEndpoint(OAuthController.ApplicationId, OAuthController.ApplicationSecret, OAuthApplication.PublicCallbackUrl);
         using var legacyClient = new HttpClient(legacyEndpoint);
+        await legacy.Refresh(legacyClient, store.Applications);
+        legacy.OAuthRedirectUri = Callback;
         await legacy.Refresh(legacyClient, store.Applications);
         var personal = new OAuthUser { AccessToken = "personal" };
         await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => personal.Refresh(legacyClient, store.Applications));
-        Assert.AreEqual(1, legacyEndpoint.Grants.Count);
+        Assert.AreEqual(2, legacyEndpoint.Grants.Count);
         Assert.AreEqual("personal", personal.AccessToken);
     }
 
