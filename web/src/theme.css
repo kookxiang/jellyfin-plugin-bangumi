@@ -185,18 +185,74 @@ dialog::backdrop {
     background: rgba(0, 0, 0, 0.6);
 }
 
+.bangumi-dialog-toast {
+    position: fixed;
+    inset: auto;
+    inset-inline-start: max(16px, env(safe-area-inset-left));
+    bottom: max(16px, env(safe-area-inset-bottom));
+    max-width: calc(100vw - 32px);
+    margin: 0;
+    padding: 12px 20px;
+    border: 1px solid var(--jf-palette-divider, #555);
+    border-radius: 6px;
+    background: var(--jf-palette-background-paper, #242424);
+    color: var(--jf-palette-text-primary, #eee);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+    pointer-events: none;
+}
+
+.bangumi-dialog-toast:empty {
+    display: none;
+}
+
+.formDialog {
+    padding: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
 .formDialogHeader {
     display: flex;
     gap: 12px;
     align-items: center;
 }
 
+.formDialog > .formDialogHeader {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 20px 24px;
+    background: var(--jf-palette-background-paper, #242424);
+    border-bottom: 1px solid var(--jf-palette-divider, rgba(128, 128, 128, 0.24));
+}
+
 .formDialogHeaderTitle {
     margin: 0;
 }
 
-.formDialogFooter {
-    padding-top: 24px;
+.formDialogContent {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 20px 24px;
+}
+
+.formDialogContent > * {
+    flex-shrink: 0;
+}
+
+.formDialogContent .checkboxContainer,
+.formDialogContent .inputContainer {
+    margin-bottom: 0;
+}
+
+.formDialog .formDialogFooter {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding: 16px 24px;
+    background: var(--jf-palette-background-paper, #242424);
+    border-top: 1px solid var(--jf-palette-divider, rgba(128, 128, 128, 0.24));
 }
 
 @media (max-width: 900px) {
@@ -249,7 +305,8 @@ bangumi-checkbox input:disabled + label {
     margin-bottom: 8px;
 }
 
-.bangumi-field-header .textareaLabel {
+.bangumi-field-header .textareaLabel,
+.bangumi-field-header .inputLabel {
     margin: 0;
 }
 

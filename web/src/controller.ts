@@ -10,6 +10,9 @@ export function createController(container, host) {
     let saving = false;
     var configuration: Record<string, any> = {};
     let savedSnapshot = '';
+    const configurationForm = container.querySelector('#bangumiConfigurationForm');
+    const saveButton = configurationForm.querySelector('button[type=submit]');
+    saveButton.disabled = true;
     const currentConfiguration = () =>
         collectConfiguration(configuration, container.querySelectorAll('input,select,textarea'));
     function updateSaveBar() {
@@ -26,6 +29,9 @@ export function createController(container, host) {
         'bangumi-oauth-container',
     ) as import('./components/account.ts').BangumiOAuthContainer;
     account.configure(host);
+    const applicationDialog = container.querySelector('#oauth-app-dialog');
+    const clearApplicationDialog = container.querySelector('#oauth-app-clear-dialog');
+    const openApplication = container.querySelector('#oauth-app-open');
     const applicationUrl = ApiClient.getUrl('/Plugins/Bangumi/OAuth/Application');
     const appId = container.querySelector('#oauth-app-id');
     const secret = container.querySelector('#oauth-app-secret');
@@ -33,17 +39,52 @@ export function createController(container, host) {
     const replace = container.querySelector('#oauth-app-replace');
     const clear = container.querySelector('#oauth-app-clear');
     const applicationStatus = container.querySelector('#oauth-app-status');
+    const applicationFeedback = container.querySelector('#oauth-app-feedback');
+    const callbackToast = container.querySelector('#oauth-copy-toast');
+    const manualCopyMessage = '请手动复制已选中的地址。';
+    let callbackToastTimer: number;
+
+    function dismissCallbackToast() {
+        window.clearTimeout(callbackToastTimer);
+        if (callbackToast.hidePopover && callbackToast.matches(':popover-open')) callbackToast.hidePopover();
+        callbackToast.textContent = '';
+    }
+
+    openApplication.addEventListener('click', () => applicationDialog.showModal());
+    applicationDialog.querySelectorAll('[data-oauth-app-dismiss]').forEach((button) => {
+        button.addEventListener('click', () => applicationDialog.close());
+    });
+    applicationDialog.addEventListener('close', () => {
+        dismissCallbackToast();
+        appId.value = secret.value = '';
+        applicationFeedback.textContent = '';
+        if (active) openApplication.focus();
+    });
 
     container.querySelector('#oauth-copy').addEventListener('click', async () => {
         if (!callback.value) return;
         try {
             await navigator.clipboard.writeText(callback.value);
-            Dashboard.alert('已复制回调地址');
         } catch {
             callback.focus();
             callback.select();
-            if (document.execCommand('copy')) Dashboard.alert('已复制回调地址');
+            if (!document.execCommand('copy')) {
+                dismissCallbackToast();
+                applicationFeedback.textContent = manualCopyMessage;
+                return;
+            }
         }
+        if (!active) return;
+        const message = '已复制回调地址';
+        if (!applicationDialog.open) {
+            Dashboard.alert(message);
+            return;
+        }
+        if (applicationFeedback.textContent === manualCopyMessage) applicationFeedback.textContent = '';
+        window.clearTimeout(callbackToastTimer);
+        callbackToast.showPopover?.();
+        callbackToast.textContent = message;
+        callbackToastTimer = window.setTimeout(dismissCallbackToast, 3300);
     });
     async function loadApplication() {
         replace.disabled = clear.disabled = true;
@@ -64,6 +105,7 @@ export function createController(container, host) {
             Object.assign(data, { clientId: appId.value.trim(), clientSecret: secret.value.trim() });
         }
         replace.disabled = clear.disabled = true;
+        applicationFeedback.textContent = action === 'replace' ? '正在保存…' : '正在恢复默认应用…';
         try {
             const response = await ApiClient.fetch({
                 url: applicationUrl,
@@ -73,20 +115,26 @@ export function createController(container, host) {
             });
             if (response?.ok === false) throw new Error();
             appId.value = secret.value = '';
-        } catch {
-            Dashboard.alert('应用设置保存失败，请检查管理员权限和服务器连接。');
+            applicationFeedback.textContent = action === 'replace' ? '已保存应用配置' : '已恢复默认应用';
+        } catch (error) {
+            if (error.name !== 'AbortError')
+                applicationFeedback.textContent = '应用设置保存失败，请检查管理员权限和服务器连接。';
         }
-        await loadApplication();
+        try {
+            await loadApplication();
+        } catch (error) {
+            if (error.name !== 'AbortError') applicationFeedback.textContent = '无法刷新应用状态，请检查服务器连接。';
+        }
     }
 
     container.querySelector('#oauth-app-form').addEventListener('submit', (event) => {
         event.preventDefault();
         if (!replace.disabled) wrapLoading(updateApplication('replace'));
     });
-    clear.addEventListener('click', () => {
-        Dashboard.confirm('恢复使用默认应用？原自定义应用的绑定将暂停续期。', '清除自定义应用', (confirmed) => {
-            if (confirmed) wrapLoading(updateApplication('clear'));
-        });
+    clear.addEventListener('click', () => clearApplicationDialog.showModal());
+    container.querySelector('#oauth-app-clear-confirm').addEventListener('click', () => {
+        clearApplicationDialog.close();
+        if (!clear.disabled) wrapLoading(updateApplication('clear'));
     });
 
     var mediaLibraryState = {
@@ -307,7 +355,7 @@ export function createController(container, host) {
             loaded = true;
             savedSnapshot = JSON.stringify(currentConfiguration());
             updateSaveBar();
-            container.querySelector('[type=submit]').disabled = false;
+            saveButton.disabled = false;
         });
     }
 
@@ -322,7 +370,6 @@ export function createController(container, host) {
     function saveConfiguration() {
         if (!loaded || saving) return;
         saving = true;
-        const saveButton = container.querySelector('[type=submit]');
         saveButton.disabled = true;
         saveButton.setAttribute('aria-busy', 'true');
         saveButton.textContent = '保存中…';
@@ -363,6 +410,9 @@ export function createController(container, host) {
 
     function onUnload() {
         active = false;
+        dismissCallbackToast();
+        clearApplicationDialog.close();
+        applicationDialog.close();
         closeMediaLibraryDialog();
         account.hide();
         secret.value = appId.value = '';
@@ -379,9 +429,7 @@ export function createController(container, host) {
             .finally(() => Dashboard.hideLoadingMsg());
     }
 
-    container.querySelector('[type=submit]').disabled = true;
-
-    container.querySelector('#bangumiConfigurationForm').addEventListener('submit', function (e) {
+    configurationForm.addEventListener('submit', function (e) {
         e.preventDefault();
         saveConfiguration();
     });

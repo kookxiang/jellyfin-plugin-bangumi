@@ -2,10 +2,6 @@
     padding-bottom: 0 !important;
 }
 
-#bangumiConfigurationPage form {
-    max-width: inherit;
-}
-
 #bangumiConfigurationPage div[data-role='content'] {
     display: flex;
     height: 100%;
@@ -26,6 +22,7 @@
     display: flex;
     flex: 1 1 auto;
     min-width: 0;
+    max-width: inherit;
 }
 
 .bangumi-settings-layout {
@@ -103,6 +100,41 @@
 
 .bangumi-sync-subsection .bangumi-settings-subheading {
     margin: 0;
+}
+
+.bangumi-oauth-app-fields > p {
+    margin-block: 0;
+}
+
+.bangumi-oauth-callback-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+}
+
+.bangumi-oauth-app-actions {
+    flex-wrap: wrap;
+}
+
+.bangumi-oauth-app-submit-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-inline-start: auto;
+}
+
+.bangumi-oauth-app-actions #oauth-app-clear {
+    flex: 0 0 auto;
+}
+
+.bangumi-oauth-app-actions button {
+    white-space: nowrap;
+}
+
+#oauth-app-feedback:empty {
+    position: absolute;
 }
 
 #bangumi-archive-container:not(.has-archive-data) .archive-data-required {

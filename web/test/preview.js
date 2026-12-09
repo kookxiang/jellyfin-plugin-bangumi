@@ -597,8 +597,14 @@ document.querySelector('#run').onclick = async () => {
         );
         root.querySelector('.bangumi-media-list-edit').click();
         await tick();
-        let dialog = root.querySelector('dialog');
+        let dialog = root.querySelector('#bangumi-media-library-dialog');
         assert(dialog?.open && dialog.querySelector('#bangumi-media-config-id').value === '1', '媒体库弹窗读取');
+        const getDialogFrame = (element) =>
+            [element.querySelector('.formDialogHeader'), element.querySelector('.formDialogFooter')].map((part) => {
+                const style = getComputedStyle(part);
+                return [style.position, style.padding, style.borderBlockStartWidth, style.borderBlockEndWidth].join();
+            });
+        const mediaDialogFrame = getDialogFrame(dialog);
         assert(!dialog.querySelector('#bangumi-media-config-sections'), '不提供按文件名覆盖配置编辑入口');
         const typeSelect = dialog.querySelector('#bangumi-media-config-directory-type');
         const typeSegments = typeSelect.closest('bangumi-segmented-select').shadowRoot;
@@ -630,12 +636,12 @@ document.querySelector('#run').onclick = async () => {
         dialog.querySelector('form').requestSubmit();
         await tick();
         assert(directoryType === 'Normal', '目录类型随配置保存');
-        assert(!root.querySelector('dialog'), '媒体库弹窗保存关闭清理');
+        assert(!root.querySelector('#bangumi-media-library-dialog'), '媒体库弹窗保存关闭清理');
         directorySections = structuredClone(existingSections);
         root.querySelector('.bangumi-media-list-edit').click();
         await tick();
-        assert(root.querySelector('dialog')?.open, '媒体库弹窗可以重新打开');
-        dialog = root.querySelector('dialog');
+        assert(root.querySelector('#bangumi-media-library-dialog')?.open, '媒体库弹窗可以重新打开');
+        dialog = root.querySelector('#bangumi-media-library-dialog');
         assert(dialog.querySelector('#bangumi-media-config-directory-type').value === 'Normal', '已保存类型重新回填');
         const rulePreview = dialog.querySelector('bangumi-episode-preview').shadowRoot;
         assert(
@@ -659,12 +665,13 @@ document.querySelector('#run').onclick = async () => {
         root.querySelector('.bangumi-media-list-edit').click();
         await tick();
         assert(
-            root.querySelector('dialog').querySelector('#bangumi-media-config-directory-type').value === 'Special',
+            root.querySelector('#bangumi-media-library-dialog').querySelector('#bangumi-media-config-directory-type')
+                .value === 'Special',
             '特典类型重新回填',
         );
-        root.querySelector('dialog').close();
+        root.querySelector('#bangumi-media-library-dialog').close();
         await tick();
-        assert(!root.querySelector('dialog'), '原生关闭弹窗清理');
+        assert(!root.querySelector('#bangumi-media-library-dialog'), '原生关闭弹窗清理');
         root.querySelector('[data-target=tools]').click();
         assert(root.querySelector('.submit-button-container').hidden, '工具页不显示保存');
         const toolsRoot = root.querySelector('bangumi-tools').shadowRoot;
@@ -937,11 +944,51 @@ document.querySelector('#run').onclick = async () => {
         const appId = root.querySelector('#oauth-app-id');
         const secret = root.querySelector('#oauth-app-secret');
         const replace = root.querySelector('#oauth-app-replace');
-        appId.closest('details').open = true;
+        const applicationDialog = root.querySelector('#oauth-app-dialog');
+        const openApplication = root.querySelector('#oauth-app-open');
+        assert(!applicationDialog.open, 'OAuth 配置默认关闭');
+        openApplication.click();
+        assert(applicationDialog.matches(':modal'), '齿轮打开 OAuth 配置弹窗');
+        assert(getDialogFrame(applicationDialog).join() === mediaDialogFrame.join(), 'OAuth 和文件夹配置共用弹窗框架');
+        const copyCallback = root.querySelector('#oauth-copy');
+        const callback = root.querySelector('#oauth-callback');
+        const clearApplication = root.querySelector('#oauth-app-clear');
+        const copyBounds = copyCallback.getBoundingClientRect();
+        const callbackBounds = callback.getBoundingClientRect();
         assert(
-            root.querySelector('#oauth-callback').value.endsWith('/jellyfin/Plugins/Bangumi/OAuth'),
-            '回调包含实例路径',
+            copyBounds.left >= callbackBounds.right &&
+                Math.abs(copyBounds.top + copyBounds.height / 2 - callbackBounds.top - callbackBounds.height / 2) < 1,
+            '复制按钮位于回调输入框右侧且垂直居中',
         );
+        assert(
+            [copyCallback, replace, clearApplication].every((button) => button.closest('bangumi-button')?.shadowRoot),
+            'OAuth 操作使用设置页按钮组件',
+        );
+        assert(replace.form === appId.form && secret.form === appId.form, 'OAuth 提交按钮和凭据属于同一个表单');
+        assert(callback.value.endsWith('/jellyfin/Plugins/Bangumi/OAuth'), '回调包含实例路径');
+        const copyToast = root.querySelector('#oauth-copy-toast');
+        const clipboardProperty = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+        let copiedCallback = '';
+        try {
+            Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: {
+                    writeText: async (value) => {
+                        copiedCallback = value;
+                    },
+                },
+            });
+            copyCallback.click();
+            await tick();
+            assert(copiedCallback === callback.value, '复制完整回调地址');
+            assert(
+                copyToast.matches(':popover-open') && copyToast.textContent === '已复制回调地址',
+                '复制成功显示弹窗 Toast',
+            );
+        } finally {
+            if (clipboardProperty) Object.defineProperty(navigator, 'clipboard', clipboardProperty);
+            else delete navigator.clipboard;
+        }
         appId.value = 'preview';
         replace.click();
         await tick();
@@ -953,14 +1000,25 @@ document.querySelector('#run').onclick = async () => {
         replace.click();
         await tick();
         assert(oauthClientId === 'preview' && !secret.value, '替换成功后清空输入框');
-        root.querySelector('#oauth-app-clear').click();
-        assert(oauthClientId === 'preview', '取消清除会保留设置');
-        confirmed = true;
-        root.querySelector('#oauth-app-clear').click();
+        const clearDialog = root.querySelector('#oauth-app-clear-dialog');
+        clearApplication.click();
+        assert(clearDialog.matches(':modal'), '清除应用需要确认');
+        root.querySelector('#oauth-app-clear-cancel').click();
+        assert(!clearDialog.open && oauthClientId === 'preview', '取消清除会保留设置');
+        clearApplication.click();
+        root.querySelector('#oauth-app-clear-confirm').click();
         await tick();
-        confirmed = false;
-        assert(!oauthClientId && root.querySelector('#oauth-app-clear').disabled, '明确清除后恢复默认');
-        appId.closest('details').open = false;
+        assert(!oauthClientId && clearApplication.disabled, '明确清除后恢复默认');
+        secret.value = crypto.randomUUID();
+        root.querySelector('#oauth-app-cancel').click();
+        await tick();
+        assert(
+            !applicationDialog.open &&
+                !copyToast.matches(':popover-open') &&
+                !secret.value &&
+                root.activeElement === openApplication,
+            '关闭后清空 Secret、关闭 Toast 并返回齿轮',
+        );
         report.textContent =
             'PASS：工具扫描/确认/修正/刷新、自定义下拉/键盘/动态选项、Checkbox 标签/禁用/状态、样式隔离、保存类型、未知字段、校验、菜单、正则、媒体库弹窗、重复事件、重新挂载、缓存恢复';
     } catch (error) {

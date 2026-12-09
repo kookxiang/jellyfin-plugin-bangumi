@@ -170,8 +170,15 @@ input {
     white-space: nowrap;
 }
 
+.bangumi-account-action-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+}
+
 .bangumi-account-actions {
     display: flex;
+    flex: 1;
     flex-wrap: wrap;
     gap: 8px;
 }

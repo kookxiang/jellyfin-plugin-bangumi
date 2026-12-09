@@ -64,27 +64,30 @@
                 <span class="bangumi-oauth-date-value" id="bangumi-oauth-expire">—</span>
             </div>
         </div>
-        <div class="bangumi-account-actions">
-            <bangumi-button variant="primary">
-                <button id="bangumi-oauth-refresh" style="display: none" type="button">
-                    <span>延长授权时间</span>
-                </button>
-            </bangumi-button>
-            <bangumi-button variant="primary">
-                <button id="bangumi-oauth-btn" type="button">
-                    <span>授权登录 Bangumi</span>
-                </button>
-            </bangumi-button>
-            <bangumi-button variant="quiet">
-                <button id="bangumi-oauth-manual-btn" type="button">
-                    <span>手动填写</span>
-                </button>
-            </bangumi-button>
-            <bangumi-button variant="danger">
-                <button id="bangumi-oauth-delete" style="display: none" type="button">
-                    <span>取消授权</span>
-                </button>
-            </bangumi-button>
+        <div class="bangumi-account-action-row">
+            <div class="bangumi-account-actions">
+                <bangumi-button variant="primary">
+                    <button id="bangumi-oauth-refresh" style="display: none" type="button">
+                        <span>延长授权时间</span>
+                    </button>
+                </bangumi-button>
+                <bangumi-button variant="primary">
+                    <button id="bangumi-oauth-btn" type="button">
+                        <span>授权登录 Bangumi</span>
+                    </button>
+                </bangumi-button>
+                <bangumi-button variant="quiet">
+                    <button id="bangumi-oauth-manual-btn" type="button">
+                        <span>手动填写</span>
+                    </button>
+                </bangumi-button>
+                <bangumi-button variant="danger">
+                    <button id="bangumi-oauth-delete" style="display: none" type="button">
+                        <span>取消授权</span>
+                    </button>
+                </bangumi-button>
+            </div>
+            <slot name="account-actions"></slot>
         </div>
     </div>
 </div>
